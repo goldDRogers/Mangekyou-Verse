@@ -1,0 +1,222 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model users {
+  id               String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username         String?
+  email            String          @unique
+  password         String?
+  referral_code    String?         @unique
+  referred_by      String?         @db.Uuid
+  points           Int?            @default(0)
+  is_admin         Boolean?        @default(false)
+  created_at       DateTime?       @default(now()) @db.Timestamptz(6)
+  
+  watch_history    watch_history[]
+  watchlist        watchlist[]
+  
+  @@map("users")
+}
+
+model watch_history {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id        String       @db.Uuid
+  anime_id       String
+  episode_id     String
+  anime_title    String?
+  episode_number Int?
+  image          String?
+  progress       Int?         @default(0)
+  total_duration Int?         @default(0)
+  last_watched   DateTime?    @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime?    @default(now()) @db.Timestamptz(6)
+  user           users        @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, anime_id, episode_id], map: "idx_watch_history_unique")
+}
+
+model watchlist {
+  id           String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id      String       @db.Uuid
+  anime_id     String
+  anime_title  String
+  anime_poster String?
+  status       String?      @default("plan-to-watch")
+  rating       Int?
+  notes        String?
+  created_at   DateTime?    @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime?    @default(now()) @db.Timestamptz(6)
+  user           users        @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([user_id, anime_id])
+}
+
+enum MediaType {
+  ANIME
+  CARTOON
+  MOVIE
+}
+
+enum Status {
+  AIRING
+  FINISHED
+  UPCOMING
+  PAUSED
+}
+
+model Show {
+  id              String      @id @default(cuid())
+  slug            String      @unique // SEO friendly
+  title           String
+  englishTitle    String?
+  nativeTitle     String?
+  synopsis        String?
+  type            MediaType
+  status          Status      @default(FINISHED)
+  
+  posterUrl       String?
+  bannerUrl       String?
+  
+  score           Float?
+  popularity      Int         @default(0)
+  
+  totalEpisodes   Int?
+  releaseYear     Int?
+  releaseSeason   String? // Spring, Summer, Fall, Winter
+  
+  malId           Int?        @unique
+  tmdbId          Int?        @unique
+
+  // Relations
+  episodes        Episode[]
+  genres          ShowGenre[]
+  studios         ShowStudio[]
+  characters      ShowCharacter[]
+  
+  // Self-relations for sequels/prequels
+  relations       ShowRelation[] @relation("ShowToRelation")
+  relatedTo       ShowRelation[] @relation("RelatedShow")
+
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@index([type])
+  @@index([status])
+  @@index([popularity(sort: Desc)])
+  @@index([releaseYear])
+}
+
+model Character {
+  id          String          @id @default(cuid())
+  name        String
+  image       String?
+  about       String?
+  role        String?         // MAIN, SUPPORTING
+  
+  shows       ShowCharacter[]
+
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+}
+
+model ShowCharacter {
+  showId      String
+  characterId String
+  role        String?         // Override/specific role in this show
+  
+  show        Show            @relation(fields: [showId], references: [id], onDelete: Cascade)
+  character   Character       @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([showId, characterId])
+}
+
+enum RelationType {
+  SEQUEL
+  PREQUEL
+  SPINOFF
+  SIDE_STORY
+  OTHER
+}
+
+model ShowRelation {
+  id              String       @id @default(cuid())
+  showId          String
+  relatedShowId   String
+  type            RelationType
+  
+  show            Show         @relation("ShowToRelation", fields: [showId], references: [id], onDelete: Cascade)
+  relatedShow     Show         @relation("RelatedShow", fields: [relatedShowId], references: [id], onDelete: Cascade)
+
+  @@unique([showId, relatedShowId, type])
+}
+
+model Episode {
+  id          String   @id @default(cuid())
+  showId      String
+  number      Int
+  title       String?
+  description String?
+  thumbnail   String?
+  filler      Boolean  @default(false)
+  airedAt     DateTime?
+  
+  show        Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+  streams     Stream[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([showId, number])
+  @@index([showId])
+}
+
+model Stream {
+  id          String   @id @default(cuid())
+  episodeId   String
+  provider    String   // 'HIANIME', 'GOGOANIME', 'ANIMEPAHE'
+  url         String
+  quality     String   // '1080p', '720p', 'auto'
+  dubbed      Boolean  @default(false)
+  
+  episode     Episode  @relation(fields: [episodeId], references: [id], onDelete: Cascade)
+
+  @@unique([episodeId, provider, quality, dubbed])
+}
+
+model Genre {
+  id    String      @id @default(cuid())
+  name  String      @unique
+  shows ShowGenre[]
+}
+
+model ShowGenre {
+  showId  String
+  genreId String
+  
+  show    Show  @relation(fields: [showId], references: [id], onDelete: Cascade)
+  genre   Genre @relation(fields: [genreId], references: [id], onDelete: Cascade)
+
+  @@id([showId, genreId])
+}
+
+model Studio {
+  id    String       @id @default(cuid())
+  name  String       @unique
+  shows ShowStudio[]
+}
+
+model ShowStudio {
+  showId   String
+  studioId String
+  
+  show     Show   @relation(fields: [showId], references: [id], onDelete: Cascade)
+  studio   Studio @relation(fields: [studioId], references: [id], onDelete: Cascade)
+
+  @@id([showId, studioId])
+}
